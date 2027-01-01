@@ -3,6 +3,7 @@ import { holidayName } from './holidays.js';
 import { planned, SHIFT_TIMES } from './rotation.js';
 import { calendarNorm, computeMonth, dayMark, hoursDone, kindOf, shiftHours, sickIndex, spanOf, withoutMarks } from './payroll.js';
 import { CATS, frequent, guess, SAVE, summary } from './expenses.js';
+import { parse } from './dictate.js';
 import { isTime, localBackend, memoryBackend, Store, telegramBackend } from './storage.js';
 import { $, ask, eur, eur0, h, icon, num, parseNum, plural, ring, ruler, signed, toast } from './ui.js';
 
@@ -38,7 +39,7 @@ function pickBackend() {
 }
 
 const store = new Store(pickBackend(), { onStatus: showStatus, onRemote: () => { if (ready && !typing()) render(); } });
-const state = { tab: 'home', ym: ymOf(today()), day: null, edit: null, range: false, add: false, open: {} };
+const state = { tab: 'home', ym: ymOf(today()), day: null, edit: null, range: false, add: false, open: {}, draft: '' };
 let ready = false;
 let shownToday = today();
 const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && document.activeElement.type !== 'checkbox';
@@ -264,6 +265,57 @@ function focusForm() {
 }
 const addPlan = () => { go({ tab: 'calendar', day: null, ym: state.tab === 'calendar' ? state.ym : ymOf(today()), add: true }); focusForm(); };
 const addSpend = () => { go({ tab: 'spend', day: null, ym: ymOf(today()) }); focusForm(); };
+
+/* ---------- надиктовать ---------- */
+
+function viewVoice() {
+  const preview = h('div');
+  let found = [];
+  const area = h('textarea', {
+    id: 'voice', value: state.draft, maxlength: 3000, 'aria-label': 'Что внести в календарь',
+    placeholder: '5 числа вождение в 15:00, потом 10 психолог в 18:00',
+    oninput: () => { state.draft = area.value; draw(); },
+  });
+  const save = () => {
+    const items = found.map((x) => ({ iso: x.iso, id: newId(), t: x.t.slice(0, 500), h: x.h, e: 1 }));
+    const yms = [...new Set(items.map((x) => ymOf(x.iso)))].sort();
+    for (const ym of yms) {
+      const own = items.filter((x) => ymOf(x.iso) === ym).map((x) => ({ ...bare(x), d: x.iso.slice(8) }));
+      store.month(ym, (m) => { for (const t of own) if (!m.tasks.some((y) => y.id === t.id)) m.tasks.push({ ...t }); });
+    }
+    document.activeElement?.blur();
+    const text = state.draft;
+    state.draft = '';
+    go({ tab: 'calendar', ym: yms[0] });
+    toast(`Добавлено: ${plural(items.length, 'план', 'плана', 'планов')}`, 'Отменить', () => {
+      for (const x of items) dropTask(ymOf(x.iso), x.id);
+      state.draft = text;
+      go({ tab: 'voice' });
+    });
+  };
+  function draw() {
+    found = parse(area.value, today());
+    preview.replaceChildren(...(found.length ? [
+      h('h2', null, 'Вот что я понял'),
+      h('div', { class: 'card' }, found.map((x) => h('div', { class: 'row' },
+        h('div', null, x.t, h('small', null, `${shortDate(x.iso)}${x.iso.slice(0, 4) === today().slice(0, 4) ? '' : ` ${x.iso.slice(0, 4)}`}${x.h ? ` в ${x.h}` : ''}`)),
+        h('b', { class: 'bar' })))),
+      h('button', { class: 'btn full', onclick: save }, `Добавить в календарь (${found.length})`),
+      h('p', { class: 'small muted' }, 'Если понял не так, поправь текст выше.'),
+    ] : []));
+  }
+  draw();
+  return [
+    h('div', { class: 'head' }, h('h1', null, 'Надиктовать')),
+    h('div', { class: 'card pad glow c-plans' },
+      h('p', { class: 'hint' }, 'Нажми на микрофон на клавиатуре и говори'),
+      h('p', { class: 'small' }, 'Называй дату, время и что будет. Можно несколько планов подряд. На Windows: клавиши Win + H.')),
+    h('div', { style: 'margin-top:12px' }, area),
+    area.value && h('button', { class: 'link', onclick: () => { state.draft = ''; render(); $('voice').focus(); } }, 'Очистить'),
+    preview,
+  ];
+}
+const openVoice = () => { go({ tab: 'voice', day: null }); $('voice').focus(); };
 
 /* ---------- календарь ---------- */
 
@@ -769,7 +821,7 @@ function backupCard() {
 
 /* ---------- отрисовка ---------- */
 
-const VIEWS = { home: viewHome, calendar: viewCalendar, spend: viewSpend, salary: viewSalary, tasks: viewTasks, settings: viewSettings };
+const VIEWS = { home: viewHome, calendar: viewCalendar, spend: viewSpend, salary: viewSalary, tasks: viewTasks, settings: viewSettings, voice: viewVoice };
 const GLOW = { spend: 'c-spend', salary: 'c-pay', tasks: 'c-tasks' };
 const atHome = () => state.tab === 'home' && !state.day;
 const back = () => go(state.day ? { day: null } : { tab: 'home' });
@@ -781,7 +833,8 @@ function render() {
   $('tabs').replaceChildren(
     h('button', { class: 'round', 'aria-label': 'Главный экран', 'aria-current': atHome() ? 'page' : null, onclick: () => go({ tab: 'home', day: null }) }, icon('home')),
     h('button', { class: 'pill', onclick: addPlan }, '+ План'),
-    h('button', { class: 'pill white', onclick: addSpend }, '+ Трата'));
+    h('button', { class: 'pill white', onclick: addSpend }, '+ Трата'),
+    h('button', { class: 'round', 'aria-label': 'Надиктовать планы', onclick: openVoice }, icon('mic')));
   if (tgHas('6.1')) !atHome() ? tg.BackButton.show() : tg.BackButton.hide();
 }
 

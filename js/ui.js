@@ -23,6 +23,7 @@ const PATHS = {
   tasks: 'M3 6l2 2 3-3M3 13l2 2 3-3M11 7h10M11 14h10M11 20h10',
   spend: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',
   home: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  mic: 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
 };
 export function icon(name, width = 2) {
