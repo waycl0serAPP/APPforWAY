@@ -64,6 +64,24 @@ export function shiftHours(data, iso) {
     .reduce((s, p) => ({ H: s.H + p.H, N: s.N + p.N, P: s.P + p.P }), { H: 0, N: 0, P: 0 });
 }
 
+// Отрезок смены, начатой в день iso, или null
+export const spanOf = (data, iso) => interval(kindOf(data, iso), dayMark(data, iso).a);
+
+// Сколько часов месяца ym уже отработано к минуте min дня iso
+export function hoursDone(data, ym, iso, min) {
+  const first = dayNumber(`${ym}-01`), now = dayNumber(iso);
+  const last = Math.min(now, first + monthDays(ym).length - 1);
+  const monthEnd = first + monthDays(ym).length;
+  let done = 0;
+  for (let n = first - 2; n <= last; n++) {
+    const span = spanOf(data, fromDayNumber(n));
+    if (!span) continue;
+    const to = Math.min((now - n) * DAY_MIN + min, (monthEnd - n) * DAY_MIN);
+    done += overlap(span[0], span[1], (first - n) * DAY_MIN, to);
+  }
+  return done / 60;
+}
+
 export function rateOn(settings, iso) {
   let best = null;
   for (const r of settings.rates) if (r.from <= iso && (!best || r.from > best.from)) best = r;

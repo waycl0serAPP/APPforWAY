@@ -1,10 +1,10 @@
-import { addDays, addMonths, dayNumber, isDate, monthDays, today, weekday, ymOf } from './dates.js';
+import { addDays, addMonths, dayNumber, isDate, monthDays, nowMinutes, pad, today, weekday, ymOf } from './dates.js';
 import { holidayName } from './holidays.js';
 import { planned, SHIFT_TIMES } from './rotation.js';
-import { calendarNorm, computeMonth, dayMark, kindOf, shiftHours, sickIndex, withoutMarks } from './payroll.js';
+import { calendarNorm, computeMonth, dayMark, hoursDone, kindOf, shiftHours, sickIndex, spanOf, withoutMarks } from './payroll.js';
 import { CATS, frequent, guess, SAVE, summary } from './expenses.js';
 import { isTime, localBackend, memoryBackend, Store, telegramBackend } from './storage.js';
-import { $, ask, eur, h, icon, num, parseNum, plural, signed, toast } from './ui.js';
+import { $, ask, eur, eur0, h, icon, num, parseNum, plural, ring, ruler, signed, toast } from './ui.js';
 
 const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 const MONTHS_G = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -38,7 +38,7 @@ function pickBackend() {
 }
 
 const store = new Store(pickBackend(), { onStatus: showStatus, onRemote: () => { if (ready && !typing()) render(); } });
-const state = { tab: 'calendar', ym: ymOf(today()), day: null, edit: null, range: false, add: false };
+const state = { tab: 'home', ym: ymOf(today()), day: null, edit: null, range: false, add: false };
 let ready = false;
 let shownToday = today();
 const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && document.activeElement.type !== 'checkbox';
@@ -82,6 +82,8 @@ async function refresh() {
   try { await store.load(); } catch (e) { toast(`Не удалось обновить: ${e.message}`); }
 }
 document.addEventListener('visibilitychange', refresh);
+// Стрелка времени на главном экране
+setInterval(() => { if (ready && !document.hidden && atHome()) render(); }, 60000);
 
 /* ---------- изменения ---------- */
 
@@ -159,6 +161,106 @@ function numRow(label, note, value, placeholder, save, { empty = false, max = 99
   return h('label', { class: 'row' }, h('div', null, label, note && h('small', null, note)), input);
 }
 
+/* ---------- главный экран ---------- */
+
+const clock = (min) => `${pad(Math.floor(min / 60) % 24)}:${pad(min % 60)}`;
+
+// Идёт ли смена сейчас и когда следующая
+function shiftNow() {
+  const now = today(), min = nowMinutes();
+  let current = null, next = null;
+  for (let i = -2; i < 60 && !next; i++) {
+    const iso = addDays(now, i), span = spanOf(data(), iso);
+    if (!span) continue;
+    const a = span[0] + i * 1440, b = span[1] + i * 1440;
+    if (a <= min && min < b) current = { kind: kindOf(data(), iso), end: b };
+    if (a > min) next = { kind: kindOf(data(), iso), iso: addDays(now, Math.floor(a / 1440)), start: a, inDays: Math.floor(a / 1440) };
+  }
+  return { now, min, current, next };
+}
+
+const incomeOf = (r) => {
+  const fact = data().months[r.ym]?.fact;
+  return fact !== undefined ? fact + r.job2 : r.noRate ? null : r.total;
+};
+
+function tile(name, color, [a, b], open, ...body) {
+  return h('button', { class: `tile ${name} ${color}`, 'data-go': name, onclick: open },
+    h('span', { class: 'lab' }, h('strong', null, a), b && h('span', null, b)), body);
+}
+
+function viewHome() {
+  const { now, min, current, next } = shiftNow();
+  const ym = ymOf(now);
+  const k = current ? current.kind : kindOf(data(), now);
+  const r = computeMonth(data(), ym);
+  const month = MONTHS[mm(now)];
+
+  // 24 часа сегодняшнего дня, риска = полчаса
+  const spans = [-2, -1, 0].map((i) => {
+    const s = spanOf(data(), addDays(now, i));
+    return s && { k: kindOf(data(), addDays(now, i)), a: s[0] + i * 1440, b: s[1] + i * 1440 };
+  }).filter(Boolean);
+  const nextText = next && `${next.inDays === 0 ? 'сегодня' : next.inDays === 1 ? 'завтра' : shortDate(next.iso)} в ${clock(next.start)}, ${KIND[next.kind].toLowerCase()}`;
+  const title = current ? `${KIND[k]} смена` : k === 'day' || k === 'night' ? `${KIND[k]} ${next?.inDays === 0 ? `в ${clock(next.start)}` : 'отработана'}` : KIND[k];
+
+  const first = weekday(`${ym}-01`);
+  const mini = h('span', { class: 'mini', 'aria-hidden': 'true' },
+    Array.from({ length: first }, () => h('i')),
+    monthDays(ym).map((d) => h('i', { class: `m-${kindOf(data(), d)} ${d === now ? 'now' : ''} ${d < now ? 'past' : ''}` })));
+
+  const sum = summary(expOf(ym));
+  const income = incomeOf(r);
+  const used = income > 0 ? (sum.spent + sum.saved) / 100 / income : null;
+
+  const all = allTasks();
+  const todo = all.filter((t) => !t.e && !t.x && t.iso <= now);
+  const late = todo.filter((t) => t.iso < now).length;
+  const dots = all.filter((t) => !t.e && (t.iso === now || (t.iso < now && !t.x))).slice(0, 14);
+  const soon = all.filter((t) => t.e && (t.iso > now || (t.iso === now && (!t.h || t.h >= clock(min)))));
+  const plan = soon[0];
+  const planDay = plan && (plan.iso === now ? 'Сегодня' : plan.iso === addDays(now, 1) ? 'Завтра' : shortDate(plan.iso));
+
+  return [
+    h('div', { class: 'head' }, h('h1', null, `${dd(now)} ${MONTHS_G[mm(now)]}`, ' ', h('small', null, WD_FULL[weekday(now)]))),
+    h('div', { class: 'tiles' },
+      tile('today', `s-${k}`, ['Сегодня', holidayName(now) || (current ? `на работе до ${clock(current.end)}` : 'не на смене')], () => go({ day: now }),
+        h('span', { class: 'big' }, title),
+        ruler(48, (i) => { const s = spans.find((x) => x.a < (i + 1) * 30 && x.b > i * 30); return s && `r-${s.k}`; }, min / 1440),
+        h('span', { class: 'hours', 'aria-hidden': 'true' }, ['0', '6', '12', '18', '24'].map((x) => h('span', null, x))),
+        h('span', { class: 'foot' }, nextText ? `Следующая смена: ${nextText}` : 'Смен впереди нет')),
+      tile('calendar', 'c-cal', ['График', month], () => go({ tab: 'calendar', ym }), mini,
+        h('span', { class: 'foot' }, `${num(r.H)} ч за месяц`)),
+      tile('salary', 'c-pay', ['Зарплата', 'на руки'], () => go({ tab: 'salary', ym }),
+        h('span', { class: 'dialbox' }, ring(r.H ? hoursDone(data(), ym, now, min) / r.H : 0),
+          h('span', { class: 'big' }, r.noRate ? '—' : eur0(r.net))),
+        h('span', { class: 'foot' }, r.noRate ? 'Укажи ставку' : `Отработано ${num(Math.floor(hoursDone(data(), ym, now, min)))} из ${num(r.H)} ч`)),
+      tile('spend', 'c-spend', ['Траты', month], () => go({ tab: 'spend', ym }),
+        h('span', { class: 'big' }, eur0(sum.spent / 100)),
+        ruler(28, (i) => (used !== null && i < used * 28 ? 'on' : ''), used),
+        h('span', { class: 'foot' }, income === null ? 'Записать трату' : `Осталось ≈ ${eur0(income - (sum.spent + sum.saved) / 100)}`)),
+      tile('tasks', 'c-tasks', ['Задачи', 'на сегодня'], () => go({ tab: 'tasks' }),
+        h('span', { class: 'big' }, todo.length),
+        h('span', { class: 'beads', 'aria-hidden': 'true' }, dots.length ? dots.map((t) => h('i', { class: t.x ? 'on' : '' })) : h('i', { class: 'on' })),
+        h('span', { class: 'foot' }, late ? `Просрочено: ${late}` : todo.length ? 'Просроченных нет' : 'Всё сделано')),
+      tile('plans', 'c-plans wide', ['Ближайший план', planDay || 'пока пусто'], () => (plan ? go({ day: plan.iso }) : addPlan()),
+        h('span', { class: 'big mid' }, plan ? [plan.h && h('span', { class: 'time' }, plan.h), plan.t] : 'Добавить план'),
+        soon.length > 1 && h('span', { class: 'foot' }, `И ещё ${soon.length - 1}`)),
+      tile('job2', 'c-job short', ['Вторая работа', 'возможный доход'], () => go(r.job2 > 0 ? { tab: 'salary', ym } : { tab: 'settings' }),
+        h('span', { class: 'big mid' }, r.job2 > 0 ? `+${eur0(r.job2)}` : 'Указать')),
+      tile('settings', 'c-set short', ['Настройки', 'ставка и копия'], () => go({ tab: 'settings' }),
+        h('span', { class: 'corner' }, icon('settings', 1.5)))),
+  ];
+}
+
+function focusForm() {
+  const input = document.querySelector('#main form input');
+  input?.closest('.card').scrollIntoView({ block: 'center' });
+  input?.focus({ preventScroll: true });
+}
+const addPlan = () => { go({ tab: 'calendar', day: null, ym: ymOf(today()), add: true }); focusForm(); };
+const addSpend = () => { go({ tab: 'spend', day: null, ym: ymOf(today()) }); focusForm(); };
+
 /* ---------- календарь ---------- */
 
 function viewCalendar() {
@@ -201,11 +303,11 @@ function viewCalendar() {
     plans.length > 0 && [h('h2', null, state.ym === ymOf(now) ? 'Ближайшие планы' : 'Планы'),
       h('div', { class: 'card' }, plans.map((t) => taskRow(t, true)))],
     h('h2', null, 'Доход за месяц'),
-    h('button', { class: 'card forecast', onclick: () => go({ tab: 'salary' }) },
+    h('button', { class: 'card forecast glow c-pay', onclick: () => go({ tab: 'salary' }) },
       h('div', { class: 'muted small' }, 'Основная работа, прогноз на руки'),
       r.noRate ? h('div', { class: 'warn' }, 'Укажи часовую ставку в настройках') : h('div', { class: 'sum num' }, `≈ ${eur(r.net)}`),
       h('div', { class: 'muted small' }, `${num(r.H)} ч`)),
-    h('button', { class: 'card forecast', onclick: () => go({ tab: r.job2 > 0 ? 'salary' : 'settings' }) },
+    h('button', { class: 'card forecast glow c-job', onclick: () => go({ tab: r.job2 > 0 ? 'salary' : 'settings' }) },
       h('div', { class: 'muted small' }, 'Вторая работа, возможный доход'),
       r.job2 > 0 ? h('div', { class: 'sum2 num' }, `+ ${eur(r.job2)}`) : h('div', null, 'Указать сумму в настройках'),
       r.job2 > 0 && !r.noRate && h('div', { class: 'small' }, `Вместе ≈ ${eur(r.total)}`)),
@@ -248,7 +350,7 @@ function viewDay() {
       h('button', { class: 'arrow', 'aria-label': 'Следующий день', onclick: () => openDay(addDays(iso, 1)) }, '›')),
     h('h1', null, dateText(iso), ' ', h('small', null, WD_FULL[weekday(iso)])),
     hol && h('p', { class: 'small warn' }, `Государственный праздник: ${hol}`),
-    h('div', { class: 'card pad', style: 'margin-top:12px' }, h('p', { class: 'hint' }, hint(iso))),
+    h('div', { class: `card pad glow s-${k}`, style: 'margin-top:12px' }, h('p', { class: 'hint' }, hint(iso))),
     h('h2', null, 'Статус'),
     h('div', { class: 'chips' },
       chip('', `По графику: ${KIND[planned(iso)].toLowerCase()}`),
@@ -422,7 +524,7 @@ function salaryResults() {
   const sd = r.sickDays;
   const fact = own.fact;
   return [
-    h('div', { class: 'card pad' },
+    h('div', { class: 'card pad glow' },
       h('div', { class: 'muted small' }, r.job2 > 0 ? 'Итого со второй работой' : 'На руки'),
       h('div', { class: 'sum num' }, `≈ ${eur(r.total)}`)),
     h('div', { class: 'card' },
@@ -492,8 +594,7 @@ function viewSpend() {
   const sum = summary(list);
   const before = summary(expOf(addMonths(ym, -1))).spent;
   const r = computeMonth(data(), ym);
-  const fact = data().months[ym]?.fact;
-  const income = fact !== undefined ? fact + r.job2 : r.noRate ? null : r.total;
+  const income = incomeOf(r);
   const left = income === null ? null : income - (sum.spent + sum.saved) / 100;
   const group = (g, total) => h('details', null,
     h('summary', null,
@@ -503,7 +604,7 @@ function viewSpend() {
   const days = [...new Set(list.map((e) => e.iso))];
   return [
     monthHead(),
-    h('div', { class: 'card pad' },
+    h('div', { class: 'card pad glow' },
       h('div', { class: 'muted small' }, 'Потрачено за месяц'),
       h('div', { class: 'sum num' }, money(sum.spent)),
       before > 0 && h('div', { class: 'muted small' }, `В прошлом месяце ${money(before)}`)),
@@ -680,22 +781,25 @@ function backupCard() {
 
 /* ---------- отрисовка ---------- */
 
-const TABS = [['calendar', 'Календарь', viewCalendar], ['spend', 'Траты', viewSpend], ['salary', 'Зарплата', viewSalary], ['tasks', 'Задачи', viewTasks], ['settings', 'Настройки', viewSettings]];
-const TAB_ICON = { calendar: 'calendar', spend: 'spend', salary: 'money', tasks: 'tasks', settings: 'settings' };
+const VIEWS = { home: viewHome, calendar: viewCalendar, spend: viewSpend, salary: viewSalary, tasks: viewTasks, settings: viewSettings };
+const GLOW = { spend: 'c-spend', salary: 'c-pay', tasks: 'c-tasks' };
+const atHome = () => state.tab === 'home' && !state.day;
+const back = () => go(state.day ? { day: null } : { tab: 'home' });
 
 function render() {
-  const view = state.day ? viewDay : TABS.find(([id]) => id === state.tab)[2];
+  const view = state.day ? viewDay : VIEWS[state.tab];
+  $('main').className = GLOW[state.tab] || '';
   $('main').replaceChildren(...view().flat(9).filter(Boolean));
-  $('tabs').replaceChildren(...TABS.map(([id, name]) => h('button', {
-    'aria-current': state.tab === id && !state.day ? 'page' : null,
-    onclick: () => go({ tab: id, day: null }),
-  }, icon(TAB_ICON[id]), name)));
-  if (tgHas('6.1')) state.day ? tg.BackButton.show() : tg.BackButton.hide();
+  $('tabs').replaceChildren(
+    h('button', { class: 'round', 'aria-label': 'Главный экран', 'aria-current': atHome() ? 'page' : null, onclick: () => go({ tab: 'home', day: null }) }, icon('home')),
+    h('button', { class: 'pill', onclick: addPlan }, '+ План'),
+    h('button', { class: 'pill white', onclick: addSpend }, '+ Трата'));
+  if (tgHas('6.1')) !atHome() ? tg.BackButton.show() : tg.BackButton.hide();
 }
 
 document.addEventListener('keydown', (e) => {
   if (!ready || typing() || e.altKey || e.ctrlKey || e.metaKey || document.querySelector('dialog')) return;
-  if (e.key === 'Escape' && state.day) return go({ day: null });
+  if (e.key === 'Escape' && !atHome()) return back();
   const n = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
   if (!n) return;
   if (state.day) openDay(addDays(state.day, n));
@@ -708,10 +812,10 @@ if (inTelegram) {
   if (tgHas('6.1')) {
     tg.setHeaderColor(tgHas('6.9') ? '#000000' : 'bg_color');
     tg.setBackgroundColor('#000000');
-    tg.BackButton.onClick(() => go({ day: null }));
+    tg.BackButton.onClick(back);
   }
   if (tgHas('7.7')) tg.disableVerticalSwipes();
-  if (tgHas('7.10')) tg.setBottomBarColor('#161617');
+  if (tgHas('7.10')) tg.setBottomBarColor('#000000');
   if (tgHas('8.0')) tg.onEvent('activated', refresh);
 }
 boot();

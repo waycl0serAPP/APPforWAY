@@ -44,6 +44,14 @@ export function isDate(s) {
   return typeof s === 'string' && /^(19|20|21)\d\d-\d\d-\d\d$/.test(s) && fromDayNumber(dayNumber(s)) === s;
 }
 
+// Сколько минут прошло с полуночи в Таллине
+export function nowMinutes(now = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(now).map((x) => [x.type, x.value]));
+  return Number(p.hour) * 60 + Number(p.minute);
+}
+
 export function today(now = new Date()) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
     timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',

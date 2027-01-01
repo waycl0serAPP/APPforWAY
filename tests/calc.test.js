@@ -119,3 +119,10 @@ test('пропущенная ночная в конце квартала дел�
   assert.equal(P.quarter(d, '2027-03').missed, 5);
   assert.equal(P.quarter(d, '2027-04').missed, 7);
 });
+
+test('отработано к текущей минуте', () => {
+  assert.equal(P.hoursDone(mk(), '2027-02', '2027-02-03', 20 * 60), 1);
+  assert.equal(P.hoursDone(mk(), '2027-02', '2027-02-04', 3 * 60), 8);
+  assert.equal(P.hoursDone(mk(), '2027-02', '2027-01-20', 0), 0);
+  for (const ym of ['2027-02', '2027-03', '2027-04']) assert.equal(P.hoursDone(mk(), ym, '2027-06-01', 0), P.computeMonth(mk(), ym).H);
+});
