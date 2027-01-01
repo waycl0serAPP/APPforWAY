@@ -244,3 +244,7 @@ main:has(.days) { padding-bottom: calc(76px + var(--safe-b)); }
 
 nav .pill { padding: 0 10px; white-space: nowrap; }
 #voice { font-size: 18px; line-height: 1.4; min-height: 130px; border-radius: 16px; padding: 14px; display: block; }
+
+.auto { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+.auto .link { padding-right: 0; }
+.btn.full + h2 { margin-top: 20px; }

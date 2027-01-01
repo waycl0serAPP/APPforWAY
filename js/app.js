@@ -638,6 +638,7 @@ function viewSpend() {
   const list = expOf(ym).sort(newest);
   const history = Object.keys(data().months).flatMap(expOf).sort(newest);
   const sum = summary(list);
+  const lost = list.filter((e) => e.g === 'other').map((e) => ({ id: e.id, to: guess(e.t, history) })).filter((x) => x.to !== 'other');
   const r = computeMonth(data(), ym);
   const income = incomeOf(r);
   const left = income === null ? null : income - (sum.spent + sum.saved) / 100;
@@ -655,6 +656,14 @@ function viewSpend() {
       left !== null && h('div', { class: 'small' }, `Осталось ≈ ${eur(left)}`)),
     h('h2', null, 'Записать трату'),
     h('div', { class: 'card' }, expForm(history)),
+    lost.length > 0 && h('button', {
+      class: 'btn sec full',
+      onclick: () => {
+        store.month(ym, (m) => { for (const x of m.exp || []) { const f = lost.find((y) => y.id === x.id); if (f && x.g === 'other') x.g = f.to; } });
+        render();
+        toast('Разложил по категориям');
+      },
+    }, `Разложить «Другое» по категориям (${lost.length})`),
     sum.groups.length > 0 && [h('h2', null, 'Куда уходят деньги'), h('div', { class: 'card' }, sum.groups.map((g) => group(g, sum.spent)))],
     sum.savings && [h('h2', null, 'Накопления'), h('div', { class: 'card' }, group(sum.savings))],
     days.length > 0 && h('h2', null, 'Все записи'),
@@ -671,11 +680,18 @@ function expForm(history, e) {
   const now = today();
   const text = h('input', {
     value: e?.t || '', placeholder: 'Например: кофе', maxlength: 100, enterkeyhint: 'next',
-    oninput: () => { if (!chosen) cat.value = guess(text.value, history); },
+    oninput: () => { if (!chosen) { cat.value = guess(text.value, history); showCat(); } },
   });
   const sum = h('input', { inputmode: 'decimal', value: e ? String(e.c / 100).replace('.', ',') : '', placeholder: '0,00', enterkeyhint: 'done' });
   const cat = h('select', { onchange: () => { chosen = true; } }, Object.entries(CATS).map(([g, [name]]) => h('option', { value: g }, name)));
   cat.value = e?.g || 'other';
+  // Категория определяется сама; список открывается, только если нужно исправить
+  const catName = h('strong');
+  const catLine = h('div', { class: 'auto' }, h('span', null, 'Категория: ', catName),
+    h('button', { class: 'link', type: 'button', onclick: () => { catLine.hidden = true; catBox.hidden = false; cat.focus(); } }, 'Изменить'));
+  const catBox = h('label', { class: 'l', hidden: true, style: 'margin-top:8px' }, 'Категория', cat);
+  const showCat = () => { catName.textContent = text.value.trim() || e ? CATS[cat.value][0] : 'определю сам'; };
+  showCat();
   const date = h('input', { type: 'date', value: e?.iso || (state.ym === ymOf(now) ? now : `${state.ym}-01`) });
   const quick = e ? [] : frequent(history);
   return h('form', {
@@ -696,11 +712,11 @@ function expForm(history, e) {
   },
   quick.length > 0 && h('div', { class: 'quick' }, quick.map((q) => h('button', {
     type: 'button',
-    onclick: () => { text.value = q.t; sum.value = String(q.c / 100).replace('.', ','); cat.value = q.g; chosen = true; },
+    onclick: () => { text.value = q.t; sum.value = String(q.c / 100).replace('.', ','); cat.value = q.g; chosen = true; showCat(); },
   }, q.t))),
   h('div', { class: 'f2', style: 'margin-top:0' },
     h('label', { class: 'l', style: 'flex:2' }, 'Что', text), h('label', { class: 'l' }, 'Сколько, €', sum)),
-  h('div', { class: 'f2' }, h('label', { class: 'l' }, 'Категория', cat), h('label', { class: 'l' }, 'Когда', date)),
+  h('div', { class: 'f2' }, h('label', { class: 'l' }, 'Когда', date)), catLine, catBox,
   h('div', { class: 'btns' },
     e && h('button', {
       class: 'btn red', type: 'button',
