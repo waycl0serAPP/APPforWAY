@@ -219,3 +219,25 @@ option { background: #1c1c1e; }
 /* главные кнопки белые, как в нижней панели */
 .btn:not(.sec):not(.red) { background: #fff; color: #000; }
 .meter i { background: linear-gradient(90deg, var(--c1, var(--accent)), #ffe14d); }
+
+/* календарь на весь экран */
+.days { grid-auto-rows: minmax(0, 1fr); height: max(330px, calc(var(--tg-viewport-stable-height, 100dvh) - var(--safe-t) - var(--safe-b) - 206px)); }
+.days .cell { height: auto; padding: 7px 1px 2px; overflow: hidden; min-width: 0; border-top-color: rgba(255, 255, 255, .12); }
+.days .ring { flex: none; margin-bottom: 4px; }
+.ev { display: block; width: 100%; font-size: 11px; line-height: 13px; max-height: 28px; margin-bottom: 2px; padding: 1px 2px; border-radius: 4px; text-align: center; overflow: hidden; overflow-wrap: anywhere; -webkit-hyphens: auto; hyphens: auto; flex: none; }
+.ev.plan { background: rgba(48, 209, 88, .28); color: #b6f5c6; }
+.ev.task { background: rgba(10, 132, 255, .32); color: #c2dfff; }
+.ev.done { opacity: .55; text-decoration: line-through; }
+.ev.hol { color: #ffb340; font-size: 10px; padding: 1px 0; white-space: nowrap; }
+.ev.more { color: var(--muted); }
+.fold + .fold { border: 0; }
+.fold > summary { display: flex; align-items: center; justify-content: space-between; }
+.fold > summary::after { content: "›"; color: var(--muted); font-size: 22px; line-height: 1; transition: transform .15s; }
+.fold[open] > summary::after { transform: rotate(90deg); }
+.fold > .row, .fold > form { border-top: 1px solid var(--line); }
+.sub-h { padding: 16px 14px 6px; font-size: 13px; font-weight: 600; color: var(--muted); border-top: 1px solid var(--line); }
+.ev + .ev, .ev:has(+ .ev) { max-height: 15px; white-space: nowrap; text-align: left; }
+.ev.more { text-align: center; }
+@media (max-height: 680px) { .ev { max-height: 15px; white-space: nowrap; text-align: left; } }
+main:has(.days) { padding-bottom: calc(76px + var(--safe-b)); }
+@media (max-height: 680px) { .days .cell { padding-top: 3px; } .days .ring { width: 36px; height: 36px; margin-bottom: 2px; } }

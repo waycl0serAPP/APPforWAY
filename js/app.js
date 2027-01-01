@@ -38,7 +38,7 @@ function pickBackend() {
 }
 
 const store = new Store(pickBackend(), { onStatus: showStatus, onRemote: () => { if (ready && !typing()) render(); } });
-const state = { tab: 'home', ym: ymOf(today()), day: null, edit: null, range: false, add: false };
+const state = { tab: 'home', ym: ymOf(today()), day: null, edit: null, range: false, add: false, open: {} };
 let ready = false;
 let shownToday = today();
 const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') && document.activeElement.type !== 'checkbox';
@@ -161,6 +161,11 @@ function numRow(label, note, value, placeholder, save, { empty = false, max = 99
   return h('label', { class: 'row' }, h('div', null, label, note && h('small', null, note)), input);
 }
 
+// Сворачиваемый блок; помнит, открыт ли он
+const fold = (id, title, ...kids) => h('details', {
+  class: 'fold', open: !!state.open[id], ontoggle: (e) => { state.open[id] = e.currentTarget.open; },
+}, h('summary', null, title), kids);
+
 /* ---------- главный экран ---------- */
 
 const clock = (min) => `${pad(Math.floor(min / 60) % 24)}:${pad(min % 60)}`;
@@ -229,12 +234,11 @@ function viewHome() {
         ruler(48, (i) => { const s = spans.find((x) => x.a < (i + 1) * 30 && x.b > i * 30); return s && `r-${s.k}`; }, min / 1440),
         h('span', { class: 'hours', 'aria-hidden': 'true' }, ['0', '6', '12', '18', '24'].map((x) => h('span', null, x))),
         h('span', { class: 'foot' }, nextText ? `Следующая смена: ${nextText}` : 'Смен впереди нет')),
-      tile('calendar', 'c-cal', ['График', month], () => go({ tab: 'calendar', ym }), mini,
-        h('span', { class: 'foot' }, `${num(r.H)} ч за месяц`)),
+      tile('calendar', 'c-cal', ['График', month], () => go({ tab: 'calendar', ym }), mini),
       tile('salary', 'c-pay', ['Зарплата', 'на руки'], () => go({ tab: 'salary', ym }),
         h('span', { class: 'dialbox' }, ring(r.H ? hoursDone(data(), ym, now, min) / r.H : 0),
           h('span', { class: 'big' }, r.noRate ? '—' : eur0(r.net))),
-        h('span', { class: 'foot' }, r.noRate ? 'Укажи ставку' : `Отработано ${num(Math.floor(hoursDone(data(), ym, now, min)))} из ${num(r.H)} ч`)),
+        r.noRate && h('span', { class: 'foot' }, 'Укажи ставку')),
       tile('spend', 'c-spend', ['Траты', month], () => go({ tab: 'spend', ym }),
         h('span', { class: 'big' }, eur0(sum.spent / 100)),
         ruler(28, (i) => (used !== null && i < used * 28 ? 'on' : ''), used),
@@ -242,7 +246,7 @@ function viewHome() {
       tile('tasks', 'c-tasks', ['Задачи', 'на сегодня'], () => go({ tab: 'tasks' }),
         h('span', { class: 'big' }, todo.length),
         h('span', { class: 'beads', 'aria-hidden': 'true' }, dots.length ? dots.map((t) => h('i', { class: t.x ? 'on' : '' })) : h('i', { class: 'on' })),
-        h('span', { class: 'foot' }, late ? `Просрочено: ${late}` : todo.length ? 'Просроченных нет' : 'Всё сделано')),
+        late > 0 && h('span', { class: 'foot' }, `Просрочено: ${late}`)),
       tile('plans', 'c-plans wide', ['Ближайший план', planDay || 'пока пусто'], () => (plan ? go({ day: plan.iso }) : addPlan()),
         h('span', { class: 'big mid' }, plan ? [plan.h && h('span', { class: 'time' }, plan.h), plan.t] : 'Добавить план'),
         soon.length > 1 && h('span', { class: 'foot' }, `И ещё ${soon.length - 1}`)),
@@ -258,13 +262,19 @@ function focusForm() {
   input?.closest('.card').scrollIntoView({ block: 'center' });
   input?.focus({ preventScroll: true });
 }
-const addPlan = () => { go({ tab: 'calendar', day: null, ym: ymOf(today()), add: true }); focusForm(); };
+const addPlan = () => { go({ tab: 'calendar', day: null, ym: state.tab === 'calendar' ? state.ym : ymOf(today()), add: true }); focusForm(); };
 const addSpend = () => { go({ tab: 'spend', day: null, ym: ymOf(today()) }); focusForm(); };
 
 /* ---------- календарь ---------- */
 
 function viewCalendar() {
   const now = today();
+  if (state.add) {
+    return [
+      h('div', { class: 'head' }, h('h1', null, 'Добавить в календарь')),
+      h('div', { class: 'card' }, taskForm(state.ym === ymOf(now) ? now : `${state.ym}-01`, null, true)),
+    ];
+  }
   const days = monthDays(state.ym);
   const cells = Array.from({ length: weekday(days[0]) }, () => h('div', { class: 'cell' }));
   for (const iso of days) {
@@ -278,40 +288,29 @@ function viewCalendar() {
     },
     h('span', { class: 'ring' }, dd(iso),
       ['sick', 'vac', 'skip'].includes(k) && h('span', { class: `badge b-${k}` }, icon(k, 3.5))),
-    h('span', { class: 'dots' },
-      tasks.some((t) => t.e) && h('span', { class: 'bar' }),
-      tasks.some((t) => !t.e) && h('span', { class: `dot ${tasks.every((t) => t.e || t.x) ? 'done' : ''}` }))));
+    labels(hol, tasks)));
   }
   const cal = h('div', { class: 'cal' },
     h('div', { class: 'week' }, WD.map((w) => h('div', { class: 'wd' }, w))),
-    h('div', { class: 'week' }, cells));
+    h('div', { class: 'week days' }, cells));
   onSwipe(cal, (n) => go({ ym: addMonths(state.ym, n) }));
 
   const lg = (k, name) => h('span', null,
     h('i', { style: `border-color:var(--${k});${PALE.includes(k) ? `background:var(--${k})` : ''}` }, PALE.includes(k) && icon(k, 4)), name);
-  const hols = days.filter(holidayName);
-  const plans = allTasks().filter((t) => t.e && ymOf(t.iso) === state.ym && (t.iso >= now || state.ym !== ymOf(now)));
-  const r = computeMonth(data(), state.ym);
+  const kinds = new Set(days.map((d) => kindOf(data(), d)));
   return [
     monthHead(), cal,
-    h('div', { class: 'legend' }, lg('day', 'дневная'), lg('night', 'ночная'), lg('sick', 'больничный'), lg('vac', 'отпуск'), lg('skip', 'пропуск'),
-      h('span', null, h('b', { class: 'bar' }), 'план'), h('span', null, h('b', { class: 'dot' }), 'задача')),
-    hols.length > 0 && h('p', { class: 'small muted' }, 'Праздники: ', hols.map((d) => `${dd(d)} — ${holidayName(d)}`).join(', ')),
-    state.add
-      ? h('div', { class: 'card' }, taskForm(state.ym === ymOf(now) ? now : days[0], null, true))
-      : h('button', { class: 'btn full', onclick: () => { state.add = true; render(); } }, '+ Добавить в календарь'),
-    plans.length > 0 && [h('h2', null, state.ym === ymOf(now) ? 'Ближайшие планы' : 'Планы'),
-      h('div', { class: 'card' }, plans.map((t) => taskRow(t, true)))],
-    h('h2', null, 'Доход за месяц'),
-    h('button', { class: 'card forecast glow c-pay', onclick: () => go({ tab: 'salary' }) },
-      h('div', { class: 'muted small' }, 'Основная работа, прогноз на руки'),
-      r.noRate ? h('div', { class: 'warn' }, 'Укажи часовую ставку в настройках') : h('div', { class: 'sum num' }, `≈ ${eur(r.net)}`),
-      h('div', { class: 'muted small' }, `${num(r.H)} ч`)),
-    h('button', { class: 'card forecast glow c-job', onclick: () => go({ tab: r.job2 > 0 ? 'salary' : 'settings' }) },
-      h('div', { class: 'muted small' }, 'Вторая работа, возможный доход'),
-      r.job2 > 0 ? h('div', { class: 'sum2 num' }, `+ ${eur(r.job2)}`) : h('div', null, 'Указать сумму в настройках'),
-      r.job2 > 0 && !r.noRate && h('div', { class: 'small' }, `Вместе ≈ ${eur(r.total)}`)),
+    h('div', { class: 'legend' }, lg('day', 'дневная'), lg('night', 'ночная'),
+      kinds.has('sick') && lg('sick', 'больничный'), kinds.has('vac') && lg('vac', 'отпуск'), kinds.has('skip') && lg('skip', 'пропуск')),
   ];
+}
+// Подписи внутри дня: праздник, планы, задачи. Не больше двух строк
+function labels(hol, tasks) {
+  const all = [
+    hol && h('span', { class: 'ev hol' }, 'праздник'),
+    ...tasks.map((t) => h('span', { class: `ev ${t.e ? 'plan' : 'task'} ${t.x ? 'done' : ''}` }, t.t)),
+  ].filter(Boolean);
+  return all.length > 2 ? [all[0], h('span', { class: 'ev more' }, `+${all.length - 1}`)] : all;
 }
 const PALE = ['sick', 'vac', 'skip'];
 
@@ -363,9 +362,9 @@ function viewDay() {
     const from = h('input', { type: 'time', value: a, required: true });
     const to = h('input', { type: 'time', value: b, required: true });
     const hrs = shiftHours(data(), iso);
-    out.push(h('h2', null, 'Отработано фактически'),
+    out.push(h('div', { class: 'card', style: 'margin-top:12px' }, fold('hours', 'Изменить отработанные часы',
       h('form', {
-        class: 'card', novalidate: true,
+        novalidate: true,
         onsubmit: (e) => {
           e.preventDefault();
           if (!isTime(from.value) || !isTime(to.value)) return toast('Укажи начало и конец смены');
@@ -382,7 +381,7 @@ function viewDay() {
       h('div', { class: 'f2' }, h('label', { class: 'l' }, 'Начало', from), h('label', { class: 'l' }, 'Конец', to)),
       h('div', { class: 'btns' },
         h('button', { class: 'btn sec' }, 'Сохранить часы'),
-        mark.a && h('button', { class: 'btn sec', type: 'button', onclick: () => { setDay(iso, mark.s && { s: mark.s }); render(); } }, 'Вернуть обычные'))));
+        mark.a && h('button', { class: 'btn sec', type: 'button', onclick: () => { setDay(iso, mark.s && { s: mark.s }); render(); } }, 'Вернуть обычные'))))));
   }
   out.push(h('h2', null, 'Планы и задачи'),
     h('div', { class: 'card' }, tasksOn(iso).map((t) => taskRow(t)), taskForm(iso)));
@@ -528,12 +527,13 @@ function salaryResults() {
       h('div', { class: 'muted small' }, r.job2 > 0 ? 'Итого со второй работой' : 'На руки'),
       h('div', { class: 'sum num' }, `≈ ${eur(r.total)}`)),
     h('div', { class: 'card' },
-      row('Брутто', eur(r.gross)), row('Налоги и взносы', `−${eur(r.pension + r.unemp + r.tax)}`),
-      row('На руки', eur(r.net), null, 'strong'),
-      row('Вторая работа', eur(r.job2), 'возможный доход, без учёта налогов'),
-      row('Итого', eur(r.total), null, 'strong')),
-    h('h2', null, 'Расшифровка'),
-    h('div', { class: 'card' },
+      row('Основная работа', eur(r.net), 'на руки'),
+      r.job2 > 0 && row('Вторая работа', eur(r.job2), 'возможный доход, без учёта налогов'),
+      Math.abs(diff) > 0.004 && row('Из-за больничных, отпуска и правок', h('span', { class: diff > 0 ? 'pos' : 'neg' }, signed(diff)))),
+    fact !== undefined && h('div', { class: 'card' },
+      row('Пришло по расчётному листу', eur(fact)),
+      row('Отличие от прогноза', signed(fact - r.net), 'без второй работы', 'strong')),
+    h('div', { class: 'card' }, fold('calc', 'Подробный расчёт',
       row('База', eur(r.base), `${num(r.H)} ч, ${rate}`),
       row('Ночные', eur(r.night), `${num(r.N)} ч с 22:00 до 6:00, доплата ${num((s.nightK - 1) * 100)} %`),
       row('Праздничные', eur(r.holiday), `${num(r.P)} ч, доплата до двойной оплаты`),
@@ -544,21 +544,16 @@ function salaryResults() {
       sd.employer > 0 && row('Больничный, дни 4–8', `≈ ${eur(r.sick)}`, note(sd.employer, s.sickDay, 'оплату дня больничного')),
       row('Пенсионный взнос', `−${eur(r.pension)}`, `${num(s.pensionPct)} %`),
       row('Страхование от безработицы', `−${eur(r.unemp)}`, `${num(s.unempPct)} %`),
-      row('Подоходный налог', `−${eur(r.tax)}`, `${num(s.taxPct)} % сверх ${num(s.taxFree)} €`)),
-    sd.fund > 0 && h('div', { class: 'card' },
-      row('Tervisekassa, с 9-го дня', `≈ ${eur(r.fund)}`, `Вне зарплаты и не входит в итог. ${note(sd.fund, s.sickDay, 'оплату дня больничного')}`)),
-    h('h2', null, 'Сравнение на руки'),
-    h('div', { class: 'card' },
+      row('Подоходный налог', `−${eur(r.tax)}`, `${num(s.taxPct)} % сверх ${num(s.taxFree)} €`),
+      row('Брутто', eur(r.gross)), row('На руки', eur(r.net), null, 'strong'),
+      sd.fund > 0 && row('Tervisekassa, с 9-го дня', `≈ ${eur(r.fund)}`, `Вне зарплаты и не входит в итог. ${note(sd.fund, s.sickDay, 'оплату дня больничного')}`),
+      h('div', { class: 'sub-h' }, 'Сравнение с графиком'),
       row('По графику без изменений', eur(plan.net)), row('С моими отметками', eur(r.net)),
-      row('Разница', h('span', { class: diff > 0.004 ? 'pos' : diff < -0.004 ? 'neg' : '' }, signed(diff)), null, 'strong')),
-    fact !== undefined && h('div', { class: 'card' },
-      row('Пришло по расчётному листу', eur(fact)),
-      row('Отличие от прогноза', signed(fact - r.net), 'без второй работы', 'strong')),
-    h('h2', null, `Квартал: ${MONTHS[mm(q.months[0])].toLowerCase()} – ${MONTHS[mm(q.last)].toLowerCase()}`),
-    h('div', { class: 'card' },
+      row('Разница', signed(diff), null, 'strong'),
+      h('div', { class: 'sub-h' }, 'Переработка за квартал'),
       row('Часы', `${num(q.hours)} ч`),
       row('Норма', `${num(q.norm - q.missed)} ч`, q.missed > 0 && `${num(q.norm)} минус ${num(q.missed)} за больничный и отпуск`),
-      row('Переработка', `${num(q.OT)} ч`, s.payOT && `доплата в последнем месяце: ${MONTHS[mm(q.last)].toLowerCase()}`)),
+      row('Переработка', `${num(q.OT)} ч`, s.payOT && `доплата в последнем месяце: ${MONTHS[mm(q.last)].toLowerCase()}`))),
   ];
 }
 
@@ -571,12 +566,11 @@ function viewSalary() {
   const save = (k) => (v) => { setMonthField(ym, k, v); results.replaceChildren(h('div', null, salaryResults())); };
   return [
     monthHead(), results,
-    h('h2', null, 'Только для этого месяца'),
-    h('div', { class: 'card' },
+    h('div', { class: 'card', style: 'margin-top:12px' }, fold('month', 'Поправить этот месяц',
       numRow('Фактически на руки', 'из расчётного листа, €', own.fact, '—', save('fact'), { empty: true }),
       numRow('Вторая работа', 'пусто — сумма из настроек, €', own.job2, num(s.job2), save('job2'), { empty: true }),
       numRow('Бонус', 'пусто — процент из настроек, %', own.bonus, num(s.bonusPct), save('bonus'), { empty: true, max: 1000 }),
-      numRow('Норма часов', 'пусто — по календарю', own.norm, num(calendarNorm(ym)), save('norm'), { empty: true, max: 744 })),
+      numRow('Норма часов', 'пусто — по календарю', own.norm, num(calendarNorm(ym)), save('norm'), { empty: true, max: 744 }))),
   ];
 }
 
@@ -592,13 +586,12 @@ function viewSpend() {
   const list = expOf(ym).sort(newest);
   const history = Object.keys(data().months).flatMap(expOf).sort(newest);
   const sum = summary(list);
-  const before = summary(expOf(addMonths(ym, -1))).spent;
   const r = computeMonth(data(), ym);
   const income = incomeOf(r);
   const left = income === null ? null : income - (sum.spent + sum.saved) / 100;
   const group = (g, total) => h('details', null,
     h('summary', null,
-      h('div', { class: 'sp' }, h('span', null, CATS[g.g][0]), h('span', { class: 'num' }, money(g.c), total && h('span', { class: 'muted' }, ` · ${Math.round(g.c / total * 100)}\u00a0%`))),
+      h('div', { class: 'sp' }, h('span', null, CATS[g.g][0]), h('span', { class: 'num' }, money(g.c))),
       total && h('div', { class: 'meter' }, h('i', { style: `width:${g.c / total * 100}%` }))),
     g.items.map((i) => h('div', { class: 'sp sub' }, h('span', null, i.t, i.n > 1 && ` × ${i.n}`), h('span', { class: 'num' }, money(i.c)))));
   const days = [...new Set(list.map((e) => e.iso))];
@@ -607,11 +600,7 @@ function viewSpend() {
     h('div', { class: 'card pad glow' },
       h('div', { class: 'muted small' }, 'Потрачено за месяц'),
       h('div', { class: 'sum num' }, money(sum.spent)),
-      before > 0 && h('div', { class: 'muted small' }, `В прошлом месяце ${money(before)}`)),
-    h('div', { class: 'card' },
-      row('Отложено', money(sum.saved)),
-      left === null ? row('Осталось', '—', 'укажи часовую ставку в настройках')
-        : row('Осталось', h('span', { class: left < 0 ? 'neg' : '' }, `≈ ${eur(left)}`), `из дохода за месяц ${eur(income)}, вместе со второй работой`, 'strong')),
+      left !== null && h('div', { class: 'small' }, `Осталось ≈ ${eur(left)}`)),
     h('h2', null, 'Записать трату'),
     h('div', { class: 'card' }, expForm(history)),
     sum.groups.length > 0 && [h('h2', null, 'Куда уходят деньги'), h('div', { class: 'card' }, sum.groups.map((g) => group(g, sum.spent)))],
@@ -722,10 +711,9 @@ function viewSettings() {
       f('job2', 'Вторая работа в месяц', 'возможный доход; прибавляется как есть, без учёта налогов'),
       f('vacDay', 'День отпуска', 'за календарный день, брутто'),
       f('sickDay', 'День больничного', 'за календарный день с 4-го дня, брутто')),
-    h('h2', null, 'Налоги и взносы'),
-    h('div', { class: 'card' },
+    h('div', { class: 'card', style: 'margin-top:24px' }, fold('tax', 'Налоги и взносы',
       f('pensionPct', 'Пенсионный взнос, %', null, 100), f('unempPct', 'Страхование от безработицы, %', null, 100),
-      f('taxPct', 'Подоходный налог, %', null, 100), f('taxFree', 'Необлагаемый минимум, € в месяц')),
+      f('taxPct', 'Подоходный налог, %', null, 100), f('taxFree', 'Необлагаемый минимум, € в месяц'))),
     h('h2', null, 'Резервная копия'),
     backupCard(),
     h('p', { class: 'small muted' }, `Данные хранятся ${{ telegram: 'в облаке Telegram и видны на всех твоих устройствах', local: 'только в этом браузере', memory: 'только до закрытия страницы' }[store.be.name]}.`),
