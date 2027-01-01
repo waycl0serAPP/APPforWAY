@@ -154,6 +154,7 @@ export function checkSettings(s) {
   const out = { ...clone(DEFAULT_SETTINGS), ...s };
   if (!Array.isArray(out.rates) || !out.rates.every((r) => isObj(r) && isDate(r.from) && isNum(r.rate))) bad('ставки');
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) if (typeof v === 'number' && !isNum(out[k])) bad(k);
+  if (out.saveBase !== null && !(Number.isFinite(out.saveBase) && Math.abs(out.saveBase) < 1e8)) bad('сбережения');
   if (typeof out.payOT !== 'boolean') bad('payOT');
   return out;
 }

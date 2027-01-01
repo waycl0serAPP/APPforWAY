@@ -248,3 +248,8 @@ nav .pill { padding: 0 10px; white-space: nowrap; }
 .auto { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
 .auto .link { padding-right: 0; }
 .btn.full + h2 { margin-top: 20px; }
+
+.c-save { --c1: #2fa866; --c2: #a08a1c; --in: #02120a; }
+.tile.saving { min-height: 150px; }
+.saving .big { margin: 10px 0; }
+#main form .f2 > input { flex: 1; }

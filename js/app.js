@@ -2,7 +2,7 @@ import { addDays, addMonths, dayNumber, isDate, monthDays, nowMinutes, pad, toda
 import { holidayName } from './holidays.js';
 import { planned, SHIFT_TIMES } from './rotation.js';
 import { calendarNorm, computeMonth, dayMark, hoursDone, kindOf, shiftHours, sickIndex, spanOf, withoutMarks } from './payroll.js';
-import { CATS, frequent, guess, SAVE, summary } from './expenses.js';
+import { baseFor, CATS, frequent, guess, SAVE, savingPlan, savingsTotal, summary } from './expenses.js';
 import { parse } from './dictate.js';
 import { isTime, localBackend, memoryBackend, Store, telegramBackend } from './storage.js';
 import { $, ask, eur, eur0, h, icon, num, parseNum, plural, ring, ruler, signed, toast } from './ui.js';
@@ -217,6 +217,7 @@ function viewHome() {
 
   const sum = summary(expOf(ym));
   const income = incomeOf(r);
+  const plan45 = income === null ? null : savingPlan(income, data().settings.savePct, sum.saved);
   const used = income > 0 ? (sum.spent + sum.saved) / 100 / income : null;
 
   const all = allTasks();
@@ -248,6 +249,9 @@ function viewHome() {
         h('span', { class: 'big' }, todo.length),
         h('span', { class: 'beads', 'aria-hidden': 'true' }, dots.length ? dots.map((t) => h('i', { class: t.x ? 'on' : '' })) : h('i', { class: 'on' })),
         late > 0 && h('span', { class: 'foot' }, `Просрочено: ${late}`)),
+      tile('saving', 'c-save wide', ['Сбережения', plan45 && `отложено ${eur0(sum.saved / 100)} из ${eur0(plan45.goal)}`], () => go({ tab: 'saving', ym }),
+        h('span', { class: 'big' }, data().settings.saveBase === null && !sum.saved ? 'Указать сумму' : eur0(savingsTotal(data().settings.saveBase, data().months))),
+        plan45 && ruler(56, (i) => (plan45.goal > 0 && i < sum.saved / 100 / plan45.goal * 56 ? 'on' : ''), plan45.goal > 0 ? sum.saved / 100 / plan45.goal : 0)),
       tile('plans', 'c-plans wide', ['Ближайший план', planDay || 'пока пусто'], () => (plan ? go({ day: plan.iso }) : addPlan()),
         h('span', { class: 'big mid' }, plan ? [plan.h && h('span', { class: 'time' }, plan.h), plan.t] : 'Добавить план'),
         soon.length > 1 && h('span', { class: 'foot' }, `И ещё ${soon.length - 1}`)),
@@ -732,6 +736,66 @@ function expForm(history, e) {
     h('button', { class: 'btn' }, e ? 'Сохранить' : 'Записать')));
 }
 
+/* ---------- сбережения ---------- */
+
+function viewSaving() {
+  const ym = state.ym, now = today();
+  const s = data().settings;
+  const top = h('div'), bottom = h('div');
+  const amount = h('input', { inputmode: 'decimal', placeholder: '0,00', enterkeyhint: 'done', 'aria-label': 'Сколько отложил, €' });
+
+  function draw() {
+    const list = expOf(ym).filter((e) => e.g === SAVE).sort(newest);
+    const saved = list.reduce((a, e) => a + e.c, 0);
+    const income = incomeOf(computeMonth(data(), ym));
+    const p = income === null ? null : savingPlan(income, data().settings.savePct, saved);
+    top.replaceChildren(
+      h('div', { class: 'card pad glow' },
+        h('div', { class: 'muted small' }, 'Всего в сбережениях'),
+        h('div', { class: 'sum num' }, eur(savingsTotal(data().settings.saveBase, data().months)))),
+      p ? h('div', { class: 'card' },
+        h('div', { class: 'pad' },
+          h('div', { class: 'sp' }, h('span', null, 'Отложено в этом месяце'), h('span', { class: 'num' }, `${eur0(saved / 100)} из ${eur0(p.goal)}`)),
+          h('div', { class: 'meter' }, h('i', { style: `width:${p.goal > 0 ? Math.min(100, saved / 100 / p.goal * 100) : 0}%` }))),
+        row(p.left > 0 ? 'Осталось отложить' : 'План выполнен', p.left > 0 ? eur(p.left) : '✓', null, 'strong'),
+        row('Остаётся на жизнь', `≈ ${eur(p.living)}`, `доход за месяц ≈ ${eur(income)}`))
+        : h('div', { class: 'card pad warn' }, 'Укажи часовую ставку в настройках, и я посчитаю, сколько откладывать.'));
+    bottom.replaceChildren(...(list.length ? [h('h2', null, 'Записи за месяц'),
+      h('div', { class: 'card' }, list.map((e) => (state.edit === e.id ? expForm(list, e)
+        : h('button', { class: 'row exp', onclick: () => { state.edit = e.id; render(); } },
+          h('div', null, e.t, h('small', null, shortDate(e.iso))), h('div', { class: 'num' }, money(e.c))))))] : []));
+    amount.value = p && p.left > 0 ? String(p.left).replace('.', ',') : '';
+  }
+  draw();
+
+  return [
+    monthHead(), top,
+    h('div', { class: 'card', style: 'margin-top:12px' },
+      numRow('Откладывать, % дохода', 'можно менять в любой момент', s.savePct, '45', (v) => { store.settings((x) => { x.savePct = v; }); draw(); }, { max: 100 })),
+    h('h2', null, 'Записать, сколько отложил'),
+    h('form', {
+      class: 'card', novalidate: true,
+      onsubmit: (ev) => {
+        ev.preventDefault();
+        const c = Math.round(parseNum(amount.value) * 100);
+        if (!(c > 0)) return toast('Укажи сумму, например 300');
+        const iso = ym === ymOf(now) ? now : `${ym}-01`, id = newId();
+        putExp(iso, { id, t: 'Отложил', c, g: SAVE });
+        document.activeElement?.blur();
+        render();
+        toast(`Отложено ${money(c)}`, 'Отменить', () => { dropExp(ym, id); render(); });
+      },
+    },
+    h('div', { class: 'f2', style: 'margin-top:0' }, amount, h('button', { class: 'btn' }, 'Отложить')),
+    h('p', { class: 'small muted' }, 'Сумма по плану уже вписана, можно поставить свою.')),
+    bottom,
+    h('div', { class: 'card', style: 'margin-top:24px' },
+      numRow('Сейчас в сбережениях, €', 'впиши один раз, дальше посчитаю сам',
+        s.saveBase === null ? null : savingsTotal(s.saveBase, data().months), '0',
+        (v) => { const b = baseFor(v, data().months); store.settings((x) => { x.saveBase = b; }); draw(); }, { max: 9999999 })),
+  ];
+}
+
 /* ---------- настройки ---------- */
 
 function viewSettings() {
@@ -837,8 +901,8 @@ function backupCard() {
 
 /* ---------- отрисовка ---------- */
 
-const VIEWS = { home: viewHome, calendar: viewCalendar, spend: viewSpend, salary: viewSalary, tasks: viewTasks, settings: viewSettings, voice: viewVoice };
-const GLOW = { spend: 'c-spend', salary: 'c-pay', tasks: 'c-tasks' };
+const VIEWS = { home: viewHome, calendar: viewCalendar, spend: viewSpend, salary: viewSalary, tasks: viewTasks, settings: viewSettings, voice: viewVoice, saving: viewSaving };
+const GLOW = { spend: 'c-spend', salary: 'c-pay', tasks: 'c-tasks', saving: 'c-save' };
 const atHome = () => state.tab === 'home' && !state.day;
 const back = () => go(state.day ? { day: null } : { tab: 'home' });
 
@@ -860,7 +924,7 @@ document.addEventListener('keydown', (e) => {
   const n = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
   if (!n) return;
   if (state.day) openDay(addDays(state.day, n));
-  else if (['calendar', 'salary', 'spend'].includes(state.tab)) go({ ym: addMonths(state.ym, n) });
+  else if (['calendar', 'salary', 'spend', 'saving'].includes(state.tab)) go({ ym: addMonths(state.ym, n) });
 });
 
 if (inTelegram) {

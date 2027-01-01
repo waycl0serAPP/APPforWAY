@@ -49,6 +49,17 @@ export function frequent(history, n = 6) {
   return [...seen.values()].sort((a, b) => b.n - a.n).slice(0, n).map((x) => x.e);
 }
 
+// Сбережения, € : начальная сумма плюс всё, что записано как «Отложил»
+const savedCents = (months) => Object.values(months).flatMap((m) => m.exp || []).filter((e) => e.g === SAVE).reduce((s, e) => s + e.c, 0);
+export const savingsTotal = (base, months) => Math.round((base || 0) * 100 + savedCents(months)) / 100;
+// Какой должна быть начальная сумма, чтобы сейчас получилось total
+export const baseFor = (total, months) => Math.round(total * 100 - savedCents(months)) / 100;
+
+export function savingPlan(income, pct, savedC) {
+  const goal = Math.round(Math.max(0, income) * pct) / 100;
+  return { goal, left: Math.max(0, Math.round(goal * 100 - savedC) / 100), living: Math.round((income - goal) * 100) / 100 };
+}
+
 export function summary(list) {
   const groups = new Map();
   let spent = 0, saved = 0;

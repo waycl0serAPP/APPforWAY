@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { guess, summary, frequent } from '../js/expenses.js';
+import { baseFor, guess, savingPlan, savingsTotal, summary, frequent } from '../js/expenses.js';
 import { checkMonth } from '../js/storage.js';
 const e = (t, c, g, id = t + c) => ({ id, d: '01', t, c, g });
 
@@ -39,4 +39,14 @@ test('проверка трат при импорте', () => {
   for (const bad of [e('К', 1.5, 'cafe'), e('К', -1, 'cafe'), { ...e('К', 1, 'cafe'), d: '30' }, e('К', 1, 'нет')]) {
     assert.throws(() => checkMonth({ exp: [bad] }, '2027-02'));
   }
+});
+test('сбережения: сумма и план', () => {
+  const months = { a: { exp: [e('Отложил', 10050, 'save'), e('Сыр', 300, 'food')] }, b: {} };
+  const base = baseFor(1000, months);
+  assert.equal(base, 899.5);
+  assert.equal(savingsTotal(base, months), 1000);
+  months.b.exp = [e('Отложил', 5000, 'save')];
+  assert.equal(savingsTotal(base, months), 1050);
+  assert.deepEqual(savingPlan(2000, 45, 30000), { goal: 900, left: 600, living: 1100 });
+  assert.equal(savingPlan(2000, 10, 30000).left, 0);
 });

@@ -16,6 +16,8 @@ export const DEFAULT_SETTINGS = {
   vacDay: 0,
   sickDay: 0,
   payOT: true,
+  savePct: 45,        // сколько процентов дохода откладывать
+  saveBase: null,     // сбережения до первой записи «Отложил», €
 };
 
 const DAY_MIN = 1440;
